@@ -7,6 +7,7 @@ import ctypes
 
 from PySide6 import QtCore, QtGui, QtWidgets
 
+from ..core.platform import IS_MAC, mouse_down
 from .theme import G, W, theme, ui_css, ui_font
 from .widgets import IconButton, LineEdit, PillButton, hbox, painter, vbox
 
@@ -107,14 +108,22 @@ class LookupPopup(QtWidgets.QWidget):
         super().hideEvent(e)
 
     def _want_focus(self):
+        if IS_MAC:
+            try:
+                from .platform.macos.window import activate_window
+                self.show()
+                activate_window(self)
+            except Exception:  # noqa: BLE001
+                self.activateWindow()
+                self.raise_()
+            return
         hwnd = int(self.winId())
         ctypes.windll.user32.SetForegroundWindow(hwnd)
         self.activateWindow()
 
     def _outside_check(self):
         """点到弹窗外面就关闭（灵动岛不抢焦点，Qt 自带的失焦关闭不会触发）。"""
-        u = ctypes.windll.user32
-        down = any(u.GetAsyncKeyState(k) & 0x8000 for k in (0x01, 0x02))
+        down = mouse_down((1, 2))
         if not self._armed:
             self._armed = not down
             return

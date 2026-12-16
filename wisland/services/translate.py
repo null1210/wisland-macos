@@ -258,6 +258,19 @@ class TranslateService(QtCore.QObject):
         folder = expand(cfg.get("translate.live_app") or "")
         if not folder or not os.path.isdir(folder):
             return False
+        import sys as _sys
+        if _sys.platform == "darwin":
+            py = os.path.join(folder, ".venv", "bin", "python")
+            if os.path.exists(py):
+                try:
+                    subprocess.Popen([py, "-X", "utf8", "-m", "jpsub.main", "--show"], cwd=folder)
+                    return True
+                except OSError:
+                    pass
+            for name in os.listdir(folder):
+                if name.endswith(".app") and os.path.isdir(os.path.join(folder, name)):
+                    return launch(os.path.join(folder, name), ["--show"])
+            return False
         pyw = os.path.join(folder, ".venv", "Scripts", "pythonw.exe")
         if os.path.exists(pyw):
             try:

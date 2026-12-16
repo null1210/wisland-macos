@@ -11,7 +11,7 @@ import time
 from PySide6 import QtCore, QtGui
 
 from .anim import clamp, ease_out
-from .theme import KIND_COLORS, G, W, icon_font, theme, ui_font
+from .theme import ICON_FAMILIES, KIND_COLORS, G, W, icon_font, theme, ui_font
 from .widgets import fmt_bytes, rounded_pixmap
 
 Qt = QtCore.Qt
@@ -1230,7 +1230,7 @@ class CompactView:
             p.drawText(QtCore.QRectF(x - tw, r.y(), tw + 2, r.height()), Qt.AlignmentFlag.AlignVCenter, temp)
             f = icon_font(13)
             if fam:
-                f.setFamilies([fam, "Segoe Fluent Icons", "Segoe UI Symbol"])
+                f.setFamilies([fam, *ICON_FAMILIES, "Segoe UI Symbol", "Apple Symbols"])
             p.setFont(f)
             p.drawText(QtCore.QRectF(x - tw - 22, r.y(), 20, r.height()), Qt.AlignmentFlag.AlignCenter, glyph)
 
@@ -1251,7 +1251,7 @@ class CompactView:
             p.drawLine(QtCore.QPointF(cx - 15, r.y() + 45), QtCore.QPointF(cx + 15, r.y() + 45))
             f = icon_font(17)
             if fam:
-                f.setFamilies([fam, "Segoe Fluent Icons", "Segoe UI Symbol"])
+                f.setFamilies([fam, *ICON_FAMILIES, "Segoe UI Symbol", "Apple Symbols"])
             p.setFont(f)
             p.setPen(theme.text2(a))
             p.drawText(QtCore.QRectF(r.x() + 2, r.y() + 51, r.width() - 4, 24),

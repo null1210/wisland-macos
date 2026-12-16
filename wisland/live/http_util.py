@@ -20,23 +20,37 @@ def system_proxy() -> str | None:
     global _SYS_PROXY
     if _SYS_PROXY is _UNSET:
         value: str | None = None
-        try:
-            import winreg
+        import sys as _sys
+        if _sys.platform == "darwin":
+            try:
+                import subprocess
+                out = subprocess.run(["scutil", "--proxy"], capture_output=True, text=True, timeout=2).stdout
+                kv = {}
+                for line in out.splitlines():
+                    k, _, v = line.partition(":")
+                    kv[k.strip()] = v.strip()
+                if kv.get("HTTPEnable") == "1" and kv.get("HTTPProxy") and kv.get("HTTPPort"):
+                    value = f"http://{kv['HTTPProxy']}:{kv['HTTPPort']}"
+            except Exception:  # noqa: BLE001
+                value = None
+        if not value:
+            try:
+                import winreg
 
-            key_path = r"Software\Microsoft\Windows\CurrentVersion\Internet Settings"
-            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key_path) as k:
-                enable, _ = winreg.QueryValueEx(k, "ProxyEnable")
-                if enable:
-                    server, _ = winreg.QueryValueEx(k, "ProxyServer")
-                    server = str(server or "").strip()
-                    if "=" in server:      # 形如 http=127.0.0.1:7897;https=127.0.0.1:7897
-                        parts = dict(p.split("=", 1) for p in server.split(";") if "=" in p)
-                        server = (parts.get("https") or parts.get("http") or "").strip()
-                    if server and not server.startswith("http"):
-                        server = "http://" + server
-                    value = server or None
-        except Exception:  # noqa: BLE001
-            value = None
+                key_path = r"Software\Microsoft\Windows\CurrentVersion\Internet Settings"
+                with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key_path) as k:
+                    enable, _ = winreg.QueryValueEx(k, "ProxyEnable")
+                    if enable:
+                        server, _ = winreg.QueryValueEx(k, "ProxyServer")
+                        server = str(server or "").strip()
+                        if "=" in server:      # 形如 http=127.0.0.1:7897;https=127.0.0.1:7897
+                            parts = dict(p.split("=", 1) for p in server.split(";") if "=" in p)
+                            server = (parts.get("https") or parts.get("http") or "").strip()
+                        if server and not server.startswith("http"):
+                            server = "http://" + server
+                        value = server or None
+            except Exception:  # noqa: BLE001
+                value = None
         if not value:
             value = _env_proxy() or _probe_local_proxy()
         _SYS_PROXY = value

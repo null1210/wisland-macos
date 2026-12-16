@@ -13,14 +13,15 @@
 """
 from __future__ import annotations
 
-import ctypes
 import math
+import os
+import sys
 import time
-from ctypes import wintypes
 
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from ..core.config import cfg
+from ..core.platform import IS_MAC, IS_WIN, activate_pid, mouse_down
 from .anim import Spring, clamp, lerp, smooth, spring_for
 from .compact import CompactView
 from .glass import Backdrop, exclude_from_capture
@@ -30,7 +31,6 @@ from .theme import G, theme
 from .widgets import AdaptivePainter
 
 Qt = QtCore.Qt
-user32 = ctypes.WinDLL("user32")
 
 WIN_W, WIN_H = 900, 680          # 窗口（逻辑像素），需容纳展开尺寸 + 液桥 + 阴影
 EXP_W = 640
@@ -51,14 +51,35 @@ HSHELL_FLASH = 0x8006
 MOD = {"alt": 0x1, "ctrl": 0x2, "control": 0x2, "shift": 0x4, "win": 0x8}
 MOD_NOREPEAT = 0x4000
 
-user32.GetWindowLongPtrW.restype = ctypes.c_ssize_t
-user32.GetWindowLongPtrW.argtypes = [wintypes.HWND, ctypes.c_int]
-user32.SetWindowLongPtrW.restype = ctypes.c_ssize_t
-user32.SetWindowLongPtrW.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_ssize_t]
-user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
-user32.GetWindowThreadProcessId.restype = wintypes.DWORD
-user32.GetForegroundWindow.restype = wintypes.HWND
-user32.RegisterWindowMessageW.restype = wintypes.UINT
+if IS_WIN:
+    import ctypes
+    from ctypes import wintypes
+
+    user32 = ctypes.WinDLL("user32")
+    user32.GetWindowLongPtrW.restype = ctypes.c_ssize_t
+    user32.GetWindowLongPtrW.argtypes = [wintypes.HWND, ctypes.c_int]
+    user32.SetWindowLongPtrW.restype = ctypes.c_ssize_t
+    user32.SetWindowLongPtrW.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_ssize_t]
+    user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+    user32.GetWindowThreadProcessId.restype = wintypes.DWORD
+    user32.GetForegroundWindow.restype = wintypes.HWND
+    user32.RegisterWindowMessageW.restype = wintypes.UINT
+else:
+    ctypes = None
+    user32 = None
+
+if IS_MAC:
+    from ..platform.macos.window import (
+        MacInputBridge, activate_window, configure_floating_window, frontmost_pid,
+        order_front, set_capture_excluded, set_ignores_mouse, window_is_key, window_number,
+    )
+
+
+def _left_down() -> bool:
+    """鼠标左键是否按下（Windows 通过模块级 user32，便于测试 patch）。"""
+    if IS_MAC:
+        return mouse_down((1,))
+    return bool(user32.GetAsyncKeyState(0x01) & 0x8000)
 
 
 def parse_hotkey(s: str) -> tuple[int, int] | None:
@@ -90,6 +111,8 @@ class _RightClickHook:
         self._proc = None
 
     def install(self):
+        if not IS_WIN:
+            return
         if self.handle:
             return
         u = ctypes.WinDLL("user32", use_last_error=True)
@@ -139,7 +162,7 @@ class _RightClickHook:
         self.handle = u.SetWindowsHookExW(14, self._proc, k.GetModuleHandleW(None), 0)
 
     def remove(self):
-        if self.handle:
+        if self.handle and IS_WIN:
             self._u.UnhookWindowsHookEx(self.handle)
         self.handle = None
         self._proc = None
@@ -225,6 +248,11 @@ class Island(QtWidgets.QWidget):
         self.setWindowTitle("wisland")
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
+        if IS_MAC:
+            try:
+                self.setAttribute(Qt.WidgetAttribute.WA_MacAlwaysShowToolWindow, True)
+            except Exception:  # noqa: BLE001
+                pass
         self.setMouseTracking(True)
         self.resize(WIN_W, WIN_H)
         self.peak_fn = peak_fn or (lambda: 0.0)
@@ -290,6 +318,7 @@ class Island(QtWidgets.QWidget):
         self._prev_fg = None
         self._registered_hotkeys: dict[int, str] = {}
         self._rhook = _RightClickHook(self)
+        self._input_bridge = MacInputBridge(self) if IS_MAC else None
         self._mask_rect = None
         self._floor_t: dict = {}
         self.poke = Spring(0, 380, 0.55, 0.004)
@@ -912,7 +941,7 @@ class Island(QtWidgets.QWidget):
         self._last = now
 
         if self.mode == "drag":
-            if not (user32.GetAsyncKeyState(0x01) & 0x8000):
+            if not _left_down():
                 self._end_drag()
             else:
                 cp = self._drag_target()
@@ -1600,7 +1629,8 @@ class Island(QtWidgets.QWidget):
 
     def _poll_hover(self):
         # 输入框的键盘焦点：切到别的窗口后立即释放，否则会一直保持展开
-        if "focus" in self.locks and user32.GetForegroundWindow() != int(self.winId()):
+        focused = window_is_key(self) if IS_MAC else (user32.GetForegroundWindow() == int(self.winId()))
+        if "focus" in self.locks and not focused:
             self._prev_fg = None
             self.release_focus()
         if self._fs_hidden or self.mode != "anchored":
@@ -1716,7 +1746,7 @@ class Island(QtWidgets.QWidget):
                 if self._hover_since is None:
                     self._hover_since = now
                 elif (now - self._hover_since) * 1000 >= cfg.get("island.hover_expand_ms", 220) \
-                        and not (user32.GetAsyncKeyState(0x01) & 0x8000):
+                        and not _left_down():
                     self._hover_since = None
                     page = self._hover_page()
                     if self.compact.mode() == "download" and "ctl" in self.nav.keys():
@@ -1806,10 +1836,18 @@ class Island(QtWidgets.QWidget):
         self.passthrough_changed.emit(bool(on))
 
     def _apply_passthrough(self):
-        """穿透 = 鼠标完全穿过（WS_EX_TRANSPARENT），只靠钩子响应右键。"""
+        """穿透 = 鼠标完全穿过（Windows WS_EX_TRANSPARENT / macOS ignoresMouseEvents），只靠钩子响应右键。"""
+        on = self.passthrough()
+        if IS_MAC:
+            set_ignores_mouse(self, on)
+            if self._input_bridge is not None:
+                if on:
+                    self._input_bridge.install_passthrough_right_click(self)
+                else:
+                    self._input_bridge.remove_passthrough_right_click()
+            return
         hwnd = int(self.winId())
         ex = user32.GetWindowLongPtrW(hwnd, GWL_EXSTYLE)
-        on = self.passthrough()
         transparent = on
         ex = (ex | WS_EX_TRANSPARENT) if transparent else (ex & ~WS_EX_TRANSPARENT)
         user32.SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex)
@@ -1827,9 +1865,16 @@ class Island(QtWidgets.QWidget):
 
     def apply_capture_mode(self):
         """参与屏幕捕获：截图 / 录屏里能看到灵动岛；毛玻璃取背景时只在那一瞬间临时排除自己。
-        不参与：一直排除（截图里看不到灵动岛）。"""
-        hwnd = int(self.winId())
+        不参与：一直排除（截图里看不到灵动岛）。
+        macOS 用 CGWindowListCreateImage(OnScreenBelowWindow) 抓下方画面，天然不含自身。"""
         visible = self.capture_visible()
+        if IS_MAC:
+            set_capture_excluded(self, not visible)
+            wn = window_number(self) or 0
+            self.backdrop.hwnd = wn
+            self.backdrop.self_exclude = False
+            return
+        hwnd = int(self.winId())
         exclude_from_capture(hwnd, not visible)
         self.backdrop.hwnd = hwnd
         self.backdrop.self_exclude = visible
@@ -1876,6 +1921,19 @@ class Island(QtWidgets.QWidget):
 
     # ================================================================ 焦点（输入框需要键盘）
     def request_focus(self):
+        if IS_MAC:
+            prev = frontmost_pid()
+            if prev and prev != os.getpid():
+                self._prev_fg = prev
+            order_front(self)
+            activate_window(self)
+            self.activateWindow()
+            try:
+                self.raise_()
+            except Exception:  # noqa: BLE001
+                pass
+            self.locks.add("focus")
+            return
         hwnd = int(self.winId())
         fg = user32.GetForegroundWindow()
         if fg and fg != hwnd:
@@ -1896,6 +1954,15 @@ class Island(QtWidgets.QWidget):
         if "focus" not in self.locks:
             return
         self.locks.discard("focus")
+        if IS_MAC:
+            fw = QtWidgets.QApplication.focusWidget()
+            if fw is not None:
+                fw.clearFocus()
+            prev = self._prev_fg
+            self._prev_fg = None
+            if prev:
+                activate_pid(int(prev))
+            return
         hwnd = int(self.winId())
         ex = user32.GetWindowLongPtrW(hwnd, GWL_EXSTYLE)
         user32.SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex | WS_EX_NOACTIVATE)
@@ -1909,6 +1976,21 @@ class Island(QtWidgets.QWidget):
     # ================================================================ 原生：热键、闪烁、样式
     def showEvent(self, e):
         super().showEvent(e)
+        if IS_MAC:
+            ok = configure_floating_window(self)
+            self.apply_capture_mode()
+            if self._input_bridge is not None:
+                self._input_bridge.install_wheel(self)
+                self._input_bridge.set_hotkeys(self, cfg.get("hotkeys") or {})
+            self._apply_passthrough()
+            if not ok:
+                QtCore.QTimer.singleShot(0, lambda: (configure_floating_window(self), self.apply_capture_mode()))
+            if self.pinned():
+                QtCore.QTimer.singleShot(600, self.expand)
+            self.poll.start()
+            self.backdrop.start()
+            self._kick()
+            return
         hwnd = int(self.winId())
         ex = user32.GetWindowLongPtrW(hwnd, GWL_EXSTYLE)
         user32.SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex | WS_EX_NOACTIVATE)
@@ -1926,6 +2008,10 @@ class Island(QtWidgets.QWidget):
         self._kick()
 
     def register_hotkeys(self):
+        if IS_MAC:
+            if self._input_bridge is not None:
+                self._input_bridge.set_hotkeys(self, cfg.get("hotkeys") or {})
+            return
         hwnd = int(self.winId())
         for hid in list(self._registered_hotkeys):
             user32.UnregisterHotKey(hwnd, hid)
@@ -1941,6 +2027,8 @@ class Island(QtWidgets.QWidget):
                 print(f"热键注册失败（可能被占用）：{name} = {spec}")
 
     def nativeEvent(self, etype, message):
+        if not IS_WIN:
+            return False, 0
         try:
             msg = wintypes.MSG.from_address(int(message))
             if msg.message == WM_HOTKEY:
@@ -1967,6 +2055,16 @@ class Island(QtWidgets.QWidget):
             self._kick()
 
     def closeEvent(self, e):
+        if IS_MAC:
+            if self._input_bridge is not None:
+                try:
+                    self._input_bridge.stop()
+                except Exception:  # noqa: BLE001
+                    pass
+            self.backdrop.stop()
+            cfg.save()
+            super().closeEvent(e)
+            return
         hwnd = int(self.winId())
         for hid in self._registered_hotkeys:
             user32.UnregisterHotKey(hwnd, hid)

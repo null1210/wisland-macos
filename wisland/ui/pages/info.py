@@ -7,8 +7,9 @@ import datetime as dt
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from ...core.config import cfg
+from ...core.platform import mouse_down
 from ..anim import clamp
-from ..theme import G, W, theme, ui_font
+from ..theme import ICON_FAMILIES, G, W, theme, ui_font
 from ..widgets import (Card, Hoverable, IconButton, Label, LineEdit, PillButton, ScrollArea, Segmented,
                        Sparkline, Themed, hbox, painter, vbox)
 from .base import Page
@@ -268,7 +269,7 @@ class GlyphLabel(QtWidgets.QWidget, Themed):
     def paintEvent(self, e):
         p = painter(self)
         f = QtGui.QFont()
-        f.setFamilies([self.glyph[1], "Segoe Fluent Icons", "Segoe UI Symbol"])
+        f.setFamilies([self.glyph[1], *ICON_FAMILIES, "Segoe UI Symbol", "Apple Symbols"])
         f.setPixelSize(self.px)
         p.setFont(f)
         p.setPen(theme.text(0.9))
@@ -301,7 +302,7 @@ class Hourly(QtWidgets.QWidget, Themed):
                         else dt.datetime.fromtimestamp(it.get("time", 0))).strftime("%H时"))
             g, fam = weather_glyph(it.get("icon"))
             f = QtGui.QFont()
-            f.setFamilies([fam, "Segoe Fluent Icons", "Segoe UI Symbol"])
+            f.setFamilies([fam, *ICON_FAMILIES, "Segoe UI Symbol", "Apple Symbols"])
             f.setPixelSize(19)
             p.setFont(f)
             p.setPen(theme.text(0.9))
@@ -348,7 +349,7 @@ class Daily(QtWidgets.QWidget, Themed):
             p.drawText(QtCore.QRectF(0, y, 44, rh), Qt.AlignmentFlag.AlignVCenter, name)
             g, fam = weather_glyph(it.get("icon"))
             f = QtGui.QFont()
-            f.setFamilies([fam, "Segoe Fluent Icons", "Segoe UI Symbol"])
+            f.setFamilies([fam, *ICON_FAMILIES, "Segoe UI Symbol", "Apple Symbols"])
             f.setPixelSize(16)
             p.setFont(f)
             p.drawText(QtCore.QRectF(44, y, 26, rh), Qt.AlignmentFlag.AlignCenter, g)
@@ -408,7 +409,7 @@ class CityChip(Hoverable):
             p.setBrush(c)
             p.drawRoundedRect(r, r.height() / 2, r.height() / 2)
         f = QtGui.QFont()
-        f.setFamilies([self.glyph[1], "Segoe Fluent Icons", "Segoe UI Symbol"])
+        f.setFamilies([self.glyph[1], *ICON_FAMILIES, "Segoe UI Symbol", "Apple Symbols"])
         f.setPixelSize(14)
         p.setFont(f)
         p.setPen(theme.text(0.9))
@@ -591,8 +592,6 @@ class WeatherPage(Page):
         self.want_focus()
         self.add_edit.setFocus()
         # 点到输入框以外的任何地方就取消（灵动岛内外都算）
-        import ctypes
-        u32 = ctypes.WinDLL("user32")
         st = {"armed": False}
         if getattr(self, "_add_watch", None) is None:
             self._add_watch = QtCore.QTimer(self, interval=25)
@@ -601,7 +600,7 @@ class WeatherPage(Page):
             if not self.add_edit.isVisible():
                 self._add_watch.stop()
                 return
-            down = any(u32.GetAsyncKeyState(k) & 0x8000 for k in (0x01, 0x02))
+            down = mouse_down((1, 2))
             if not st["armed"]:
                 st["armed"] = not down
                 return

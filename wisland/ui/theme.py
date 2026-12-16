@@ -3,49 +3,110 @@
 from __future__ import annotations
 
 import os
+import sys
 
 from PySide6 import QtCore, QtGui
+
+IS_MAC = sys.platform == "darwin"
 
 UI_FAMILIES = ["HYWenHei", "汉仪文黑", "Genshin Han + Whimscape", "MiSans", "Segoe UI Variable Text",
                "Microsoft YaHei UI", "Segoe UI"]
 NUM_FAMILIES = ["HYWenHei", "汉仪文黑", "Genshin Han + Whimscape", "Segoe UI Variable Display", "Segoe UI"]
+if IS_MAC:
+    UI_FAMILIES += ["PingFang SC", "Hiragino Sans GB", "Heiti SC", "SF Pro Text", "Helvetica Neue", ".AppleSystemUIFont"]
+    NUM_FAMILIES += ["SF Pro Display", "PingFang SC", "Helvetica Neue", ".AppleSystemUIFont"]
 ICON_FAMILIES = ["Segoe Fluent Icons", "Segoe MDL2 Assets"]
 
+# macOS 自带的 Material Symbols Rounded 子集（仅在 macOS 加载；Windows 继续用 Segoe Fluent Icons）
+ICON_FONT_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                              "assets", "MaterialSymbolsRounded.ttf")
+
 # 用户指定的桌面字体；可以用环境变量 WISLAND_FONT 覆盖
-FONT_FILE = os.environ.get("WISLAND_FONT") or os.path.join(
-    os.environ.get("LOCALAPPDATA", os.path.expanduser("~")), r"Microsoft\Windows\Fonts\原神汉字+Whimscape桌面字体.ttf")
+FONT_FILE = os.environ.get("WISLAND_FONT") or (
+    os.path.expanduser("~/Library/Fonts/原神汉字+Whimscape桌面字体.ttf") if IS_MAC else
+    os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")),
+                 r"Microsoft\Windows\Fonts\原神汉字+Whimscape桌面字体.ttf"))
 
 _font_loaded: dict = {"done": False, "ok": False}
+
+# Material Symbols Rounded 名称 -> 字符（与 assets/MaterialSymbolsRounded.ttf 的子集对应）
+_MATERIAL_HEX = {
+    "home": "e9b2", "chat": "e0c9", "mail": "e159", "candlestick_chart": "ead4", "wb_sunny": "e430",
+    "cloud": "f15c", "tune": "e429", "desktop_windows": "e30c", "memory": "e322", "monitor_heart": "eaa2",
+    "content_paste": "e14f", "inventory_2": "e1a1", "content_copy": "e14d", "translate": "e8e2",
+    "volume_up": "e050", "volume_down": "e04d", "volume_off": "e04f", "wifi": "e63e", "bluetooth": "e1a7",
+    "public": "e80b", "content_cut": "e14e", "play_arrow": "e037", "pause": "e034", "skip_previous": "e045",
+    "skip_next": "e044", "push_pin": "f10d", "keep_off": "e6f9", "filter_center_focus": "e3dc", "close": "e5cd",
+    "refresh": "e5d5", "power_settings_new": "f8c7", "speed": "e9e4", "bolt": "ea0b", "open_in_new": "e89e",
+    "apps": "e5c3", "settings": "e8b8", "image": "e3f4", "check": "e668", "notifications": "e7f5",
+    "chat_bubble": "e0cb", "music_note": "e405", "monitor": "ef5b", "delete": "e92e", "arrow_upward": "e5d8",
+    "arrow_downward": "e5db", "add": "e145", "ads_click": "e762", "visibility": "e8f4", "visibility_off": "e8f5",
+    "search": "ef7a", "mic": "e31d", "sunny": "e81a", "clear_night": "f159", "partly_cloudy_day": "f172",
+    "rainy": "f176", "thunderstorm": "ebdb", "snowing": "e80f", "foggy": "e818", "weather_snowy": "e2cd",
+    "partly_cloudy_night": "f174", "water_drop": "e798", "air": "efd8", "near_me": "e569", "keep": "f027",
+    "location_on": "f1db", "center_focus_strong": "e3b4",
+}
+MATERIAL = {k: chr(int(v, 16)) for k, v in _MATERIAL_HEX.items()}
+MATERIAL_FAMILY = "Material Symbols Rounded"
+
+# G 的各个图标在 macOS 上对应的 Material 名称
+_ICON_NAME_MAP = {
+    "HOME": "home", "MESSAGE": "chat", "MAIL": "mail", "STOCK": "candlestick_chart", "SUN": "wb_sunny",
+    "CLOUD": "cloud", "SLIDERS": "tune", "WINDOWS": "desktop_windows", "CPU": "memory", "PULSE": "monitor_heart",
+    "CLIP": "content_paste", "STASH": "inventory_2", "COPY": "content_copy", "TRANSLATE": "translate",
+    "VOLUME": "volume_up", "VOLUME_LOW": "volume_down", "MUTE": "volume_off", "WIFI": "wifi", "BT": "bluetooth",
+    "GLOBE": "public", "SNIP": "content_cut", "PLAY": "play_arrow", "PAUSE": "pause", "PREV": "skip_previous",
+    "NEXT": "skip_next", "PIN": "push_pin", "UNPIN": "keep_off", "CENTER": "center_focus_strong", "CLOSE": "close",
+    "REFRESH": "refresh", "POWER": "power_settings_new", "SPEED": "speed", "BOLT": "bolt", "OPEN": "open_in_new",
+    "APPS": "apps", "GEAR": "settings", "IMAGE": "image", "CHECK": "check", "BELL": "notifications",
+    "CHAT": "chat_bubble", "MUSIC": "music_note", "MONITOR": "monitor", "TRASH": "delete", "UP": "arrow_upward",
+    "DOWN": "arrow_downward", "ADD": "add", "POINTER": "near_me", "EYE": "visibility", "EYE_OFF": "visibility_off",
+    "SEARCH": "search", "LIVE": "mic",
+}
+
+
+def icon_glyph(name: str) -> str:
+    """按 Material 名称取图标字符（macOS 天气图标等用）。"""
+    return MATERIAL.get(name, MATERIAL["cloud"])
 
 
 def load_fonts() -> bool:
     """把 WISLAND_FONT 指向的 TTF 装进 Qt 并排到 UI 字体第一位（需在 QApplication 之后调用）。
 
     文件缺失 / 加载失败就静默回退到原有字体链，不影响启动。
+    macOS 还会装载内置的 Material Symbols Rounded 子集作为图标字体。
     """
     if _font_loaded["done"]:
         return _font_loaded["ok"]
     _font_loaded["done"] = True
+    ok = False
     try:
-        if not os.path.isfile(FONT_FILE):
-            return False
-        fid = QtGui.QFontDatabase.addApplicationFont(FONT_FILE)
-        if fid < 0:
-            return False
-        fams = QtGui.QFontDatabase.applicationFontFamilies(fid)
-        if not fams:
-            return False
-        for fam in reversed(fams):
-            if fam in UI_FAMILIES:
-                UI_FAMILIES.remove(fam)
-            UI_FAMILIES.insert(0, fam)
-            if fam in NUM_FAMILIES:
-                NUM_FAMILIES.remove(fam)
-            NUM_FAMILIES.insert(0, fam)
-        _font_loaded["ok"] = True
-        return True
+        if os.path.isfile(FONT_FILE):
+            fid = QtGui.QFontDatabase.addApplicationFont(FONT_FILE)
+            if fid >= 0:
+                fams = QtGui.QFontDatabase.applicationFontFamilies(fid)
+                if fams:
+                    for fam in reversed(fams):
+                        if fam in UI_FAMILIES:
+                            UI_FAMILIES.remove(fam)
+                        UI_FAMILIES.insert(0, fam)
+                        if fam in NUM_FAMILIES:
+                            NUM_FAMILIES.remove(fam)
+                        NUM_FAMILIES.insert(0, fam)
+                    ok = True
     except Exception:  # noqa: BLE001
-        return False
+        ok = False
+    if IS_MAC:
+        try:
+            if os.path.isfile(ICON_FONT_PATH):
+                fid = QtGui.QFontDatabase.addApplicationFont(ICON_FONT_PATH)
+                fams = QtGui.QFontDatabase.applicationFontFamilies(fid) if fid >= 0 else []
+                fam = fams[0] if fams else MATERIAL_FAMILY
+                ICON_FAMILIES[:] = [fam, "Apple Symbols", "Arial Unicode MS"]
+        except Exception:  # noqa: BLE001
+            pass
+    _font_loaded["ok"] = ok
+    return ok
 
 
 def ui_css() -> str:
@@ -106,6 +167,12 @@ class G:
     EYE_OFF = "\uED1A"
     SEARCH = "\uE721"
     LIVE = "\uE720"   # 麦克风
+
+
+if IS_MAC:
+    for _attr, _name in _ICON_NAME_MAP.items():
+        if hasattr(G, _attr) and _name in MATERIAL:
+            setattr(G, _attr, MATERIAL[_name])
 
 
 def ui_font(px: float, weight: QtGui.QFont.Weight = QtGui.QFont.Weight.Normal, num: bool = False) -> QtGui.QFont:

@@ -1,4 +1,2 @@
-*.bat text eol=crlf
-*.vbs binary
-*.py text eol=lf
-*.txt text eol=lf
+*.sh text eol=lf
+*.command text eol=lf

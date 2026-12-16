@@ -6,15 +6,16 @@ import os
 import sys
 import time
 import traceback
-import winreg
 from types import SimpleNamespace
 
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from .core import bg
 from .core.config import CONFIG_PATH, DATA_DIR, ROOT, cfg, expand
-
-RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
+from .core.platform import (
+    IS_MAC, IS_WIN, autostart_enabled, bring_existing_to_front, is_pid_alive, open_path,
+    open_settings, set_autostart,
+)
 
 
 class Actions(QtCore.QObject):
@@ -67,77 +68,26 @@ def _G():
     return G
 
 
-def _registered_autostart() -> str:
-    try:
-        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY) as k:
-            return winreg.QueryValueEx(k, "wisland")[0]
-    except OSError:
-        return ""
-
-
-def autostart_enabled() -> bool:
-    return _registered_autostart().casefold() == _autostart_cmd().casefold()
-
-
-def _autostart_cmd() -> str:
-    pyw = ROOT / "runtime" / "pythonw.exe"
-    if pyw.is_file():
-        return f'"{pyw}" -B "{ROOT / "run.pyw"}"'
-    wscript = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "wscript.exe")
-    return f'"{wscript}" "{ROOT / "wisland.vbs"}"'
-
-
 def fix_autostart():
     """旧版本直接用 .venv/Scripts/pythonw.exe 自启：在 uv 创建的环境里会弹出终端窗口，
-    关掉窗口灵动岛也会退出。检测到旧的命令就改成通过 wisland.vbs 启动。"""
-    cur = _registered_autostart().casefold()
-    old_python = str(ROOT / ".venv" / "Scripts" / "pythonw.exe").casefold()
-    if old_python in cur and str(ROOT / "run.pyw").casefold() in cur:
-        try:
+    关掉窗口灵动岛也会退出。检测到旧的命令就改成通过 wisland.vbs 启动（仅 Windows）。"""
+    if not IS_WIN:
+        return
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Run") as k:
+            cur = winreg.QueryValueEx(k, "wisland")[0].casefold()
+        old_python = str(ROOT / ".venv" / "Scripts" / "pythonw.exe").casefold()
+        if old_python in cur and str(ROOT / "run.pyw").casefold() in cur:
             set_autostart(True)
-        except OSError:
-            pass
+    except OSError:
+        pass
 
 
-def set_autostart(on: bool):
-    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY, 0, winreg.KEY_SET_VALUE) as k:
-        if on:
-            winreg.SetValueEx(k, "wisland", 0, winreg.REG_SZ, _autostart_cmd())
-        elif autostart_enabled():
-            try:
-                winreg.DeleteValue(k, "wisland")
-            except OSError:
-                pass
-
-
-def _bring_existing_to_front() -> bool:
+def _bring_existing_to_front(pid: int = 0) -> bool:
     """第二个实例启动时，把已经在跑的那个岛叫到前台，而不是默默退出
     （从桌面快捷方式双击时，默默退出看起来就像"闪退"）。"""
-    import ctypes
-    from ctypes import wintypes
-
-    u = ctypes.WinDLL("user32")
-    found: list[int] = []
-
-    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
-    def cb(hwnd, _lp):
-        if not u.IsWindowVisible(hwnd):
-            return True
-        title = ctypes.create_unicode_buffer(64)
-        u.GetWindowTextW(hwnd, title, 64)
-        if title.value.strip().lower() == "wisland":
-            found.append(hwnd)
-            return False
-        return True
-
-    try:
-        u.EnumWindows(cb, 0)
-        for hwnd in found:
-            u.ShowWindow(hwnd, 9)                 # SW_RESTORE
-            u.SetForegroundWindow(hwnd)
-        return bool(found)
-    except Exception:  # noqa: BLE001
-        return False
+    return bring_existing_to_front(pid)
 
 
 def main():
@@ -145,6 +95,12 @@ def main():
     app = QtWidgets.QApplication(sys.argv)
     app.setQuitOnLastWindowClosed(False)
     app.setApplicationName("wisland")
+    if IS_MAC:
+        try:
+            from .platform.macos.window import hide_dock_icon
+            hide_dock_icon()
+        except Exception:  # noqa: BLE001
+            pass
     from .ui.theme import load_fonts, ui_font
     load_fonts()                       # 用户指定的桌面字体（原神汉字 + Whimscape），失败则用默认链
     app.setFont(ui_font(13))           # 提示框 / 右键菜单等全局默认也走同一套字体
@@ -156,15 +112,7 @@ def main():
     if not lock.tryLock(2000):
         info = lock.getLockInfo()
         pid = int(info[0]) if info else 0
-        running = False
-        if pid > 0:
-            import ctypes
-            h = ctypes.windll.kernel32.OpenProcess(0x1000, False, pid)
-            if h:
-                code = ctypes.c_ulong()
-                ctypes.windll.kernel32.GetExitCodeProcess(h, ctypes.byref(code))
-                ctypes.windll.kernel32.CloseHandle(h)
-                running = code.value == 259        # STILL_ACTIVE
+        running = bool(pid > 0 and is_pid_alive(pid))
         if not running:
             # 上次被强杀 / 崩溃留下的锁，清掉再来
             lock.removeStaleLockFile()
@@ -172,11 +120,11 @@ def main():
                 print("清理了残留的实例锁，继续启动", flush=True)
             else:
                 print("wisland 锁仍被占用，把已有实例带到前台", flush=True)
-                _bring_existing_to_front()
+                _bring_existing_to_front(pid)
                 return 0
         else:
             print("wisland 已在运行，把已有实例带到前台", flush=True)
-            _bring_existing_to_front()
+            _bring_existing_to_front(pid)
             return 0
     fix_autostart()
 
@@ -577,7 +525,7 @@ def main():
                 action.setCheckable(True)
                 action.setChecked(page.key in island.nav.keys())
                 action.triggered.connect(lambda checked, k=page.key: set_page_enabled(k, checked))
-        menu.addAction("编辑配置 config.json").triggered.connect(lambda: os.startfile(str(CONFIG_PATH)))  # noqa: S606
+        menu.addAction("编辑配置 config.json").triggered.connect(lambda: open_path(str(CONFIG_PATH)))
         menu.addAction("重新加载配置").triggered.connect(reload_cfg)
         tm = menu.addMenu("主题")
         for mode, label in THEME_NAMES:
@@ -600,7 +548,12 @@ def main():
         a.triggered.connect(lambda: island.set_capture_visible(not island.capture_visible()))
         a = menu.addAction(("✓  " if autostart_enabled() else "    ") + "开机自启")
         a.triggered.connect(lambda: set_autostart(not autostart_enabled()))
-        menu.addAction("打开数据目录").triggered.connect(lambda: os.startfile(str(DATA_DIR)))  # noqa: S606
+        menu.addAction("打开数据目录").triggered.connect(lambda: open_path(str(DATA_DIR)))
+        if IS_MAC:
+            perm = menu.addMenu("macOS 权限")
+            perm.addAction("屏幕录制（液态玻璃取背景）…").triggered.connect(lambda: open_settings("screen_recording"))
+            perm.addAction("辅助功能（全局热键 / 滚轮 / 右键）…").triggered.connect(lambda: open_settings("accessibility"))
+            perm.addAction("麦克风（实时字幕）…").triggered.connect(lambda: open_settings("microphone"))
         menu.addSeparator()
         menu.addAction("退出 wisland").triggered.connect(app.quit)
 

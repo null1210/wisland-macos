@@ -14,6 +14,7 @@ ROOT = Path(__file__).resolve().parents[2]
 CONFIG_PATH = ROOT / "config.json"
 DATA_DIR = ROOT / "data"
 DATA_DIR.mkdir(exist_ok=True)
+_IS_MAC = os.sys.platform == "darwin"
 
 DEFAULTS: dict = {
     "island": {
@@ -22,7 +23,7 @@ DEFAULTS: dict = {
         "screen": 0,
         "screen_name": "",          # 拖动后记住显示器名称；兼容旧配置的序号
         "hidden_pages": [],         # 隐藏的导航页；关闭股票页也会停止行情和提醒
-        "theme": "auto",            # auto / light / dark
+        "theme": "liquid" if _IS_MAC else "auto",            # auto / light / dark / liquid
         "hide_fullscreen": False,      # True = 前台全屏（游戏/视频）时隐藏灵动岛
         "hover_expand_ms": 120,
         "collapse_delay_ms": 320,
@@ -52,7 +53,8 @@ DEFAULTS: dict = {
         "auto_show": True,           # 开始播放时收起态自动切到音乐（暂停 8 秒后切回）
         "lyrics": True,              # 收起态显示歌词（网易云优先，LRCLIB 回退）
         "netease_log": True,         # 读取网易云本地日志获得播放状态与进度（网易云默认不接入系统媒体控件）
-        "priority": ["cloudmusic", "bilibili", "chrome", "zen", "msedge", "firefox"],
+        "priority": ["spotify", "music"] if _IS_MAC else
+                    ["spotify", "music", "cloudmusic", "bilibili", "chrome", "zen", "msedge", "firefox"],
     },
     "notify": {
         # wpndatabase 中的 NotificationHandler.PrimaryId 前缀 -> 显示名 / 类型
@@ -112,9 +114,10 @@ DEFAULTS: dict = {
     },
     "brightness": {"twinkle": ""},   # 留空 = 直接用 DDC/CI / WMI（便携版 Twinkle 每次调用都会弹"安装中"）
     "clash": {
-        "config_dir": "%APPDATA%/io.github.clash-verge-rev.clash-verge-rev",
+        "config_dir": str(Path.home() / "Library/Application Support/io.github.clash-verge-rev.clash-verge-rev")
+        if _IS_MAC else "%APPDATA%/io.github.clash-verge-rev.clash-verge-rev",
         "proxy_port": 7897,
-        "app": "",                   # clash-verge.exe 路径（「打开 Clash Verge」按钮用）
+        "app": "Clash Verge.app" if _IS_MAC else "",   # 应用名或路径（「打开 Clash Verge」按钮用）
     },
     "downloads": {
         "enabled": True,             # 监视浏览器 / 网盘 / 下载器里的下载进度
@@ -146,7 +149,7 @@ DEFAULTS: dict = {
     },
     "live": {
         "models_dir": "models",     # parakeet-ja-0.6b-int8/ 与 silero_vad.onnx 所在目录
-        "audio": {"source": "loopback", "device": "", "block_ms": 80},
+        "audio": {"source": "mic" if _IS_MAC else "loopback", "device": "", "block_ms": 80},
         "vad": {"threshold": 0.4, "min_silence_ms": 350, "min_speech_ms": 200, "max_segment_s": 10},
         "asr": {"partial": True, "draft_mode": "rolling", "draft_interval_ms": 500, "draft_threads": 4,
                 "language": "ja",  # ja 用 Parakeet；auto / zh / en / ko / yue 用 SenseVoice 多语言模型
@@ -164,7 +167,8 @@ DEFAULTS: dict = {
     },
     "clipboard": {"max": 10},      # 只保留最近 10 条（置顶的不计）
     "launcher": [
-        {"name": "文件资源管理器", "path": "C:/Windows/explorer.exe"},
+        {"name": "访达", "path": "/System/Library/CoreServices/Finder.app"}
+        if _IS_MAC else {"name": "文件资源管理器", "path": "C:/Windows/explorer.exe"},
     ],
 }
 

@@ -2,12 +2,16 @@
 """后台执行小工具：线程池跑阻塞任务，结果通过 Qt 信号回到主线程。"""
 from __future__ import annotations
 
+import os
 import subprocess
+import sys
 import traceback
 from concurrent.futures import ThreadPoolExecutor
 from typing import Callable
 
 from PySide6 import QtCore
+
+from wisland.core.platform import open_path
 
 _pool = ThreadPoolExecutor(max_workers=8, thread_name_prefix="wisland")
 
@@ -60,21 +64,32 @@ def run_bg(fn: Callable, *args, on_done: Callable | None = None, on_error: Calla
 
 
 def run_hidden(args, timeout: float = 10.0, **kw) -> subprocess.CompletedProcess:
-    """无窗口执行命令行（netsh 等），输出按系统编码解码。"""
-    return subprocess.run(args, capture_output=True, timeout=timeout,
-                          creationflags=CREATE_NO_WINDOW, **kw)
+    """无窗口执行命令行，输出按系统编码解码。"""
+    if sys.platform == "win32":
+        kw.setdefault("creationflags", CREATE_NO_WINDOW)
+    return subprocess.run(args, capture_output=True, timeout=timeout, **kw)
 
 
 def launch(path: str, args: list[str] | None = None) -> bool:
     """启动外部程序（不等待）。"""
-    import os
     try:
+        if sys.platform == "darwin":
+            p = str(path or "")
+            if p.lower().endswith(".app"):
+                cmd = ["open", "-a", p]
+                if args:
+                    cmd = ["open", "-na", p, "--args", *[str(a) for a in args]]
+            else:
+                cmd = ["open", p]
+                if args:
+                    cmd.extend(["--args", *[str(a) for a in args]])
+            subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            return True
         if path.lower().endswith((".exe", ".bat", ".cmd")):
             subprocess.Popen([path, *(args or [])], cwd=os.path.dirname(path) or None,
                              creationflags=0x00000008 | 0x00000200)  # DETACHED | NEW_PROCESS_GROUP
-        else:
-            os.startfile(path)  # noqa: S606
-        return True
+            return True
+        return open_path(path)
     except Exception:  # noqa: BLE001
         traceback.print_exc()
         return False

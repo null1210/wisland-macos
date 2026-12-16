@@ -3,10 +3,10 @@
 __pycache__/
 *.pyc
 
-# 个人配置与数据（含 API Key、剪贴板 / 翻译历史、日志）
-config.json
-config.backup.json
-data/
+# 个人配置与数据（含 API Key、剪贴板 / 翻译历史、日志）；只忽略根目录的 data/，保留 wisland/data/ 内置数据
+/config.json
+/config.backup.json
+/data/
 
 # 调试脚本与截图（含屏幕内容）
 scratch/
@@ -17,3 +17,7 @@ models/
 
 # 宣传视频素材与输出
 promo/
+
+# macOS 打包产物
+dist/
+*.app

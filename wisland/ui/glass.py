@@ -1,52 +1,61 @@
 # -*- coding: utf-8 -*-
 """毛玻璃背景。
 
-后台线程用 GDI StretchBlt(HALFTONE) 把灵动岛身后的屏幕区域直接缩成很小的图（灵动岛自身已设为
-不进入截图），再做一次平均模糊；主线程绘制时用平滑放大的纹理画刷填充形状 —— 边缘抗锯齿、任意形状。
-截屏要等 DWM 回读（10~30ms），所以绝不能放在 UI 线程里。
+Windows 使用 GDI StretchBlt(HALFTONE) 缩略身后画面；macOS 使用 Quartz
+CGWindowListCreateImage(kCGWindowListOptionOnScreenBelowWindow) 获取自身窗口下方的屏幕内容。
+后台线程抓取，主线程用纹理画刷填充形状，保证 16ms 动效线程不被截屏拖慢。
 """
 from __future__ import annotations
 
-import ctypes
+import sys
 import threading
 import time
-from ctypes import wintypes as W
 
 from PySide6 import QtCore, QtGui
 
+IS_WIN = sys.platform == "win32"
+IS_MAC = sys.platform == "darwin"
+
 WDA_EXCLUDEFROMCAPTURE = 0x11
-DOWN = 5  # 缩小倍数（越大越糊；5 保留轮廓，配合多次平均模糊做出苹果那种"雾面透光"）
+DOWN = 5  # 缩小倍数
 
-_u32 = ctypes.WinDLL("user32")
-_gdi = ctypes.WinDLL("gdi32")
-_u32.GetDC.restype = W.HDC
-_u32.GetDC.argtypes = [W.HWND]
-_u32.ReleaseDC.argtypes = [W.HWND, W.HDC]
-_gdi.CreateCompatibleDC.restype = W.HDC
-_gdi.CreateCompatibleDC.argtypes = [W.HDC]
-_gdi.CreateDIBSection.restype = W.HBITMAP
-_gdi.CreateDIBSection.argtypes = [W.HDC, ctypes.c_void_p, W.UINT, ctypes.POINTER(ctypes.c_void_p), W.HANDLE, W.DWORD]
-_gdi.SelectObject.restype = W.HGDIOBJ
-_gdi.SelectObject.argtypes = [W.HDC, W.HGDIOBJ]
-_gdi.DeleteObject.argtypes = [W.HGDIOBJ]
-_gdi.DeleteDC.argtypes = [W.HDC]
-_gdi.SetStretchBltMode.argtypes = [W.HDC, ctypes.c_int]
-_gdi.SetBrushOrgEx.argtypes = [W.HDC, ctypes.c_int, ctypes.c_int, ctypes.c_void_p]
-_gdi.StretchBlt.argtypes = [W.HDC, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
-                            W.HDC, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, W.DWORD]
-SRCCOPY = 0x00CC0020
-CAPTUREBLT = 0x40000000
-HALFTONE = 4
+if IS_WIN:
+    import ctypes
+    from ctypes import wintypes as W
 
+    _u32 = ctypes.WinDLL("user32")
+    _gdi = ctypes.WinDLL("gdi32")
+    _u32.GetDC.restype = W.HDC
+    _u32.GetDC.argtypes = [W.HWND]
+    _u32.ReleaseDC.argtypes = [W.HWND, W.HDC]
+    _gdi.CreateCompatibleDC.restype = W.HDC
+    _gdi.CreateCompatibleDC.argtypes = [W.HDC]
+    _gdi.CreateDIBSection.restype = W.HBITMAP
+    _gdi.CreateDIBSection.argtypes = [W.HDC, ctypes.c_void_p, W.UINT, ctypes.POINTER(ctypes.c_void_p), W.HANDLE, W.DWORD]
+    _gdi.SelectObject.restype = W.HGDIOBJ
+    _gdi.SelectObject.argtypes = [W.HDC, W.HGDIOBJ]
+    _gdi.DeleteObject.argtypes = [W.HGDIOBJ]
+    _gdi.DeleteDC.argtypes = [W.HDC]
+    _gdi.SetStretchBltMode.argtypes = [W.HDC, ctypes.c_int]
+    _gdi.SetBrushOrgEx.argtypes = [W.HDC, ctypes.c_int, ctypes.c_int, ctypes.c_void_p]
+    _gdi.StretchBlt.argtypes = [W.HDC, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+                                W.HDC, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, W.DWORD]
+    SRCCOPY = 0x00CC0020
+    CAPTUREBLT = 0x40000000
+    HALFTONE = 4
 
-class BITMAPINFOHEADER(ctypes.Structure):
-    _fields_ = [("biSize", W.DWORD), ("biWidth", W.LONG), ("biHeight", W.LONG), ("biPlanes", W.WORD),
-                ("biBitCount", W.WORD), ("biCompression", W.DWORD), ("biSizeImage", W.DWORD),
-                ("biXPelsPerMeter", W.LONG), ("biYPelsPerMeter", W.LONG), ("biClrUsed", W.DWORD),
-                ("biClrImportant", W.DWORD)]
+    class BITMAPINFOHEADER(ctypes.Structure):
+        _fields_ = [("biSize", W.DWORD), ("biWidth", W.LONG), ("biHeight", W.LONG), ("biPlanes", W.WORD),
+                    ("biBitCount", W.WORD), ("biCompression", W.DWORD), ("biSizeImage", W.DWORD),
+                    ("biXPelsPerMeter", W.LONG), ("biYPelsPerMeter", W.LONG), ("biClrUsed", W.DWORD),
+                    ("biClrImportant", W.DWORD)]
+else:
+    _u32 = _gdi = None
 
 
 def exclude_from_capture(hwnd: int, on: bool = True) -> bool:
+    if not IS_WIN:
+        return False
     try:
         return bool(_u32.SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE if on else 0))
     except Exception:  # noqa: BLE001
@@ -67,7 +76,9 @@ def _blur(img: QtGui.QImage) -> QtGui.QImage:
 
 
 def grab_tiny(px: int, py: int, pw: int, ph: int, tw: int, th: int) -> QtGui.QImage | None:
-    """物理像素区域 -> tw x th 的缩略图（HALFTONE 面积平均）。线程安全。"""
+    """Windows：物理像素区域 -> tw x th 的缩略图（HALFTONE 面积平均）。线程安全。"""
+    if not IS_WIN:
+        return None
     sdc = _u32.GetDC(None)
     if not sdc:
         return None
@@ -99,10 +110,7 @@ class Backdrop(QtCore.QObject):
 
     def __init__(self):
         super().__init__()
-        # (模糊小图, 对应的全局逻辑区域, 亮度)；整体替换，主线程读到的总是一致的一组
         self.state: tuple = (None, QtCore.QRect(), 0.5)
-        # 未模糊的小图 + 区域：边缘透镜要从这里取样——苹果的玻璃边缘是「清晰地在弯折」，
-        # 只有中间才是雾面，所以透镜带不能用糊掉的那张。
         self.sharp: tuple = (None, QtCore.QRect())
         self._sig = None
         self._lock = threading.Lock()
@@ -111,7 +119,6 @@ class Backdrop(QtCore.QObject):
         self._wake = threading.Event()
         self._stop = False
         self._thread = threading.Thread(target=self._run, name="wisland-glass", daemon=True)
-        # 参与屏幕捕获时：只在自己截取背景的那一瞬间把灵动岛排除，截完立即恢复
         self.hwnd = 0
         self.self_exclude = False
         self._started = False
@@ -144,7 +151,6 @@ class Backdrop(QtCore.QObject):
         if r.width() < 4 or r.height() < 4:
             return
         dpr = screen.devicePixelRatio()
-        # Qt6 在 Windows 上保持屏幕原点不缩放：物理 = 原点 + (逻辑 - 原点) * dpr
         px = sg.x() + round((r.x() - sg.x()) * dpr)
         py = sg.y() + round((r.y() - sg.y()) * dpr)
         phys = (px, py, round(r.width() * dpr), round(r.height() * dpr))
@@ -163,7 +169,6 @@ class Backdrop(QtCore.QObject):
                 interval = self._interval
                 pending = self._want is not None
             if not pending:
-                # 尚无采样区域时等待首个请求，避免空循环争抢 CPU/GIL。
                 self._wake.wait()
                 self._wake.clear()
                 continue
@@ -171,7 +176,6 @@ class Backdrop(QtCore.QObject):
             self._wake.clear()
             if self._stop:
                 break
-            # 两次截图之间至少隔 1/45s，避免被连续唤醒时占满 CPU
             gap = time.perf_counter() - last
             if gap < 1 / 45:
                 time.sleep(1 / 45 - gap)
@@ -188,26 +192,25 @@ class Backdrop(QtCore.QObject):
 
     def _capture(self, r: QtCore.QRect, phys):
         tw, th = max(2, r.width() // DOWN), max(2, r.height() // DOWN)
-        # 透镜要清晰取样：先抓半分辨率（缩放倍数小、细节还在），再从它派生出雾面小图和取样图
         hw, hh = max(2, r.width() // 2), max(2, r.height() // 2)
-        toggle = self.self_exclude and self.hwnd
-        if toggle:
-            _u32.SetWindowDisplayAffinity(self.hwnd, WDA_EXCLUDEFROMCAPTURE)
-        try:
-            img = grab_tiny(phys[0], phys[1], phys[2], phys[3], hw, hh)
-        finally:
+        if IS_MAC:
+            from wisland.platform.macos.capture import capture_below_window
+            img = capture_below_window(r, hw, hh, window_number=self.hwnd)
+        else:
+            toggle = self.self_exclude and self.hwnd
             if toggle:
-                _u32.SetWindowDisplayAffinity(self.hwnd, 0)
+                _u32.SetWindowDisplayAffinity(self.hwnd, WDA_EXCLUDEFROMCAPTURE)
+            try:
+                img = grab_tiny(phys[0], phys[1], phys[2], phys[3], hw, hh)
+            finally:
+                if toggle:
+                    _u32.SetWindowDisplayAffinity(self.hwnd, 0)
         if img is None:
             return
         hi = img.convertToFormat(QtGui.QImage.Format.Format_ARGB32_Premultiplied)
-        # 玻璃面要"看得穿"：半分辨率 + 只霜化一遍，背景的轮廓、颜色、明暗都还在。
-        # 之前是 1/5 + 三遍模糊，出来的是磨砂（matte），只剩色块 —— 那不是液态玻璃。
-        # 现在只在半分辨率上做一次 3x3 平均（≈屏幕上 2px 的柔化），
-        # 后面的窗口边框、图标、文字轮廓都还认得出来，这就是"透"。
         clear = _blur(_blur(hi))
         img = clear
-        sharp = clear                          # 透镜和玻璃面共用同一张清晰取样
+        sharp = clear
         self.sharp = (sharp, QtCore.QRect(r))
         mode = QtCore.Qt.TransformationMode.SmoothTransformation
         sig = bytes(img.scaled(8, 4, QtCore.Qt.AspectRatioMode.IgnoreAspectRatio, mode).constBits())

@@ -2,14 +2,17 @@
 """学习服务：分词、查词、加入单词本、同步到 Anki（AnkiConnect）、导出 .apkg。"""
 from __future__ import annotations
 
-import ctypes
 import time
-from ctypes import wintypes
 
 from PySide6 import QtCore, QtGui
 
 from ..core.bg import run_bg, ui
 from ..core.config import cfg
+from ..core.platform import IS_WIN
+
+if IS_WIN:
+    import ctypes
+    from ctypes import wintypes
 
 
 def meaning_for_card(entries, limit_lines: int = 6) -> str:
@@ -38,11 +41,11 @@ def meaning_for_card(entries, limit_lines: int = 6) -> str:
 
 
 # ----------------------------------------------------------------- 播放器截图（卡片配图，可选）
-_u32 = ctypes.WinDLL("user32")
+_u32 = ctypes.WinDLL("user32") if IS_WIN else None
 
 
 def _find_window(title_part: str) -> int:
-    if not title_part:
+    if not IS_WIN or not title_part:
         return 0
     found = []
     proc = ctypes.WINFUNCTYPE(ctypes.c_bool, wintypes.HWND, wintypes.LPARAM)
@@ -67,8 +70,8 @@ def grab_player_image() -> QtGui.QImage | None:
     if pm is None or pm.isNull():
         return None
     img = pm.toImage()
-    h = _find_window(str(cfg.get("learn.player_title") or ""))
-    if h:
+    h = _find_window(str(cfg.get("learn.player_title") or "")) if IS_WIN else 0
+    if h and IS_WIN:
         r = wintypes.RECT()
         _u32.GetWindowRect(h, ctypes.byref(r))
         dpr = screen.devicePixelRatio()

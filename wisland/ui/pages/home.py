@@ -325,8 +325,12 @@ _appx_cache: dict[str, str] = {}
 
 
 def resolve_appx(spec: str, cb):
-    """"appx:包名/相对路径" -> 安装目录下的文件路径（后台查询，结果缓存）。"""
+    """"appx:包名/相对路径" -> 安装目录下的文件路径（后台查询，结果缓存）。仅 Windows。"""
     from ...core.bg import run_bg, run_hidden
+    from ...core.platform import IS_WIN
+    if not IS_WIN:
+        cb("")
+        return
     name, _, rel = spec[5:].partition("/")
     if name in _appx_cache:
         cb(os.path.join(_appx_cache[name], rel))

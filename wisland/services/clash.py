@@ -13,13 +13,11 @@ Clash Nyanpasu / FlClash）+ v2rayN。
 """
 from __future__ import annotations
 
-import ctypes
 import json
 import os
 import subprocess
 import threading
 import time
-import winreg
 from typing import Callable
 from urllib.parse import quote
 
@@ -28,6 +26,13 @@ from PySide6 import QtCore
 
 from wisland.core.bg import launch, run_bg, ui
 from wisland.core.config import cfg, expand
+from wisland.core.platform import IS_MAC, IS_WIN
+
+if IS_WIN:
+    import ctypes
+    import winreg
+else:
+    ctypes = None
 
 PIPE_DIR = "\\\\.\\pipe\\"
 INET_KEY = r"Software\Microsoft\Windows\CurrentVersion\Internet Settings"
@@ -36,22 +41,47 @@ GROUP_TYPES = {"Selector", "URLTest", "Fallback", "LoadBalance", "Relay"}
 DELAY_URL = "http://www.gstatic.com/generate_204"
 COMMON_PORTS = (9090, 9097, 9091, 6170, 9095, 6756, 7890)
 
-# 显示名 / 进程名 / 配置目录 / 常见控制端口
-CLIENTS = (
-    ("Clash Verge", "clash-verge.exe",
-     (r"%APPDATA%\io.github.clash-verge-rev.clash-verge-rev",
-      r"%LOCALAPPDATA%\io.github.clash-verge-rev.clash-verge-rev"),
-     ("config.yaml", "clash-verge.yaml", "verge.yaml"), (9097,)),
-    ("Clash for Windows", "clash for windows.exe",
-     (r"%USERPROFILE%\.config\clash",), ("config.yaml",), (9090,)),
-    ("Mihomo Party", "mihomo-party.exe",
-     (r"%APPDATA%\mihomo-party",), ("config.yaml", "config.yml"), (9090,)),
-    ("Clash Nyanpasu", "clash-nyanpasu.exe",
-     (r"%APPDATA%\moe.elaina.clash.nyanpasu",), ("config.yaml",), (9090,)),
-    ("FlClash", "flclash.exe",
-     (r"%APPDATA%\FlClash",), ("config.yaml",), (9090,)),
-)
-V2RAYN_EXES = ("v2rayn.exe", "v2ray.exe")
+if IS_MAC:
+    # 显示名 / 进程名 / 配置目录 / 常见控制端口
+    CLIENTS = (
+        ("Clash Verge", "clash-verge",
+         ("~/Library/Application Support/io.github.clash-verge-rev.clash-verge-rev",
+          "~/Library/Application Support/io.github.clash-verge-rev.clash-verge-rev/config",
+          "~/Library/Application Support/Clash Verge"),
+         ("config.yaml", "clash-verge.yaml", "verge.yaml"), (9097,)),
+        ("Clash Verge", "Clash Verge",
+         ("~/Library/Application Support/io.github.clash-verge-rev.clash-verge-rev",), ("config.yaml",), (9097,)),
+        ("Clash for Windows", "clash for windows",
+         ("~/.config/clash",), ("config.yaml",), (9090,)),
+        ("Mihomo Party", "mihomo-party",
+         ("~/Library/Application Support/mihomo-party",
+          "~/Library/Application Support/Mihomo Party"), ("config.yaml", "config.yml"), (9090,)),
+        ("Clash Nyanpasu", "clash-nyanpasu",
+         ("~/Library/Application Support/moe.elaina.clash.nyanpasu",
+          "~/Library/Application Support/clash-nyanpasu"), ("config.yaml",), (9090,)),
+        ("FlClash", "FlClash",
+         ("~/Library/Application Support/FlClash",), ("config.yaml",), (9090,)),
+        ("Stash", "Stash",
+         ("~/Library/Application Support/Stash",), ("config.yaml", "config.yml"), (9090,)),
+    )
+    V2RAYN_EXES = ("v2rayn", "v2ray", "V2rayU", "V2RayXS")
+else:
+    # 显示名 / 进程名 / 配置目录 / 常见控制端口
+    CLIENTS = (
+        ("Clash Verge", "clash-verge.exe",
+         (r"%APPDATA%\io.github.clash-verge-rev.clash-verge-rev",
+          r"%LOCALAPPDATA%\io.github.clash-verge-rev.clash-verge-rev"),
+         ("config.yaml", "clash-verge.yaml", "verge.yaml"), (9097,)),
+        ("Clash for Windows", "clash for windows.exe",
+         (r"%USERPROFILE%\.config\clash",), ("config.yaml",), (9090,)),
+        ("Mihomo Party", "mihomo-party.exe",
+         (r"%APPDATA%\mihomo-party",), ("config.yaml", "config.yml"), (9090,)),
+        ("Clash Nyanpasu", "clash-nyanpasu.exe",
+         (r"%APPDATA%\moe.elaina.clash.nyanpasu",), ("config.yaml",), (9090,)),
+        ("FlClash", "flclash.exe",
+         (r"%APPDATA%\FlClash",), ("config.yaml",), (9090,)),
+    )
+    V2RAYN_EXES = ("v2rayn.exe", "v2ray.exe")
 
 
 def _expand(p: str) -> str:
@@ -59,7 +89,14 @@ def _expand(p: str) -> str:
 
 
 def running_exes() -> set[str]:
-    """当前进程名（小写）。tasklist 一次约 20~40ms，调用方自己缓存。"""
+    """当前进程名（小写）。Windows 用 tasklist（一次约 20~40ms），macOS 用 psutil。"""
+    if IS_MAC:
+        try:
+            import psutil
+            return {(p.info.get("name") or "").strip().lower()
+                    for p in psutil.process_iter(["name"]) if p.info.get("name")}
+        except Exception:  # noqa: BLE001
+            return set()
     try:
         out = subprocess.run(["tasklist", "/FO", "CSV", "/NH"], capture_output=True, text=True,
                              timeout=2.5, creationflags=0x08000000).stdout
@@ -74,6 +111,20 @@ def running_exes() -> set[str]:
         if exe:
             names.add(exe)
     return names
+
+
+def _proc_match(exe: str, names: set[str]) -> bool:
+    """进程名匹配：Windows 精确比 .exe；macOS 允许大小写 / 连字符 / .app 差异。"""
+    e = exe.lower()
+    if e in names:
+        return True
+    base = e.split(".")[0]
+    if base in {n.split(".")[0] for n in names}:
+        return True
+    if IS_MAC:
+        key = base.replace("-", "").replace(" ", "")
+        return any(key in n.replace("-", "").replace(" ", "") for n in names)
+    return False
 
 
 def _caps(api: bool) -> dict:
@@ -178,6 +229,8 @@ def pipe_request(pipe: str, method: str, path: str, secret: str, body: bytes | N
 
 
 def find_pipe(configured: str = "") -> str:
+    if not IS_WIN:
+        return ""
     try:
         names = os.listdir(PIPE_DIR)
     except OSError:
@@ -195,6 +248,22 @@ def find_pipe(configured: str = "") -> str:
 # ---------------- 系统代理 ----------------
 
 def read_sysproxy() -> tuple[bool, str]:
+    if IS_MAC:
+        try:
+            out = subprocess.run(["scutil", "--proxy"], capture_output=True, text=True, timeout=2).stdout
+            kv = {}
+            for line in out.splitlines():
+                k, _, v = line.partition(":")
+                kv[k.strip()] = v.strip()
+            en = kv.get("HTTPEnable") == "1" or kv.get("HTTPSEnable") == "1"
+            host = kv.get("HTTPProxy") or kv.get("HTTPSProxy") or ""
+            port = kv.get("HTTPPort") or kv.get("HTTPSPort") or ""
+            srv = f"{host}:{port}" if host and port else host
+            return en, srv
+        except Exception:  # noqa: BLE001
+            return False, ""
+    if not IS_WIN:
+        return False, ""
     try:
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, INET_KEY) as k:
             en = winreg.QueryValueEx(k, "ProxyEnable")[0]
@@ -207,7 +276,41 @@ def read_sysproxy() -> tuple[bool, str]:
         return False, ""
 
 
-def write_sysproxy(enable: bool, port: int):
+def _mac_network_service() -> str:
+    try:
+        out = subprocess.run(["networksetup", "-listallnetworkservices"], capture_output=True, text=True, timeout=3).stdout
+        for line in out.splitlines()[1:]:
+            name = line.strip()
+            if name and not name.startswith("*"):
+                return name
+    except Exception:  # noqa: BLE001
+        pass
+    return "Wi-Fi"
+
+
+def write_sysproxy(enable: bool, port: int) -> bool:
+    if IS_MAC:
+        svc = _mac_network_service()
+        cmds = []
+        if enable:
+            cmds += [["networksetup", "-setwebproxy", svc, "127.0.0.1", str(int(port))],
+                     ["networksetup", "-setsecurewebproxy", svc, "127.0.0.1", str(int(port))],
+                     ["networksetup", "-setwebproxystate", svc, "on"],
+                     ["networksetup", "-setsecurewebproxystate", svc, "on"]]
+        else:
+            cmds += [["networksetup", "-setwebproxystate", svc, "off"],
+                     ["networksetup", "-setsecurewebproxystate", svc, "off"]]
+        ok = True
+        for c in cmds:
+            try:
+                r = subprocess.run(c, capture_output=True, text=True, timeout=4)
+                if r.returncode != 0:
+                    ok = False
+            except Exception:  # noqa: BLE001
+                ok = False
+        return ok
+    if not IS_WIN:
+        return False
     with winreg.OpenKey(winreg.HKEY_CURRENT_USER, INET_KEY, 0, winreg.KEY_SET_VALUE) as k:
         winreg.SetValueEx(k, "ProxyEnable", 0, winreg.REG_DWORD, 1 if enable else 0)
         if enable:
@@ -216,6 +319,7 @@ def write_sysproxy(enable: bool, port: int):
     wininet.InternetSetOptionW.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_void_p, ctypes.c_uint32]
     wininet.InternetSetOptionW(None, 39, None, 0)  # INTERNET_OPTION_SETTINGS_CHANGED
     wininet.InternetSetOptionW(None, 37, None, 0)  # INTERNET_OPTION_REFRESH
+    return True
 
 
 # ---------------- service ----------------
@@ -363,7 +467,7 @@ class ClashService(QtCore.QObject):
                     continue
         # 4) 没有 API 的客户端：v2rayN 只能给系统代理开关
         names = self._procs()
-        if any(n in names for n in V2RAYN_EXES):
+        if any(_proc_match(n, names) for n in V2RAYN_EXES):
             self._transport = "v2rayn"
             self._client = "v2rayN"
             self._port = int(cfg.get("clash.v2rayn_port") or 10809)
@@ -377,10 +481,7 @@ class ClashService(QtCore.QObject):
     def _guess_client(self) -> str:
         names = self._procs()
         for who, exe, _dirs, _files, _ports in CLIENTS:
-            if exe in names:
-                return who
-        for who, exe, _dirs, _files, _ports in CLIENTS:
-            if exe.split(".")[0] in {n.split(".")[0] for n in names}:
+            if _proc_match(exe, names):
                 return who
         return "Mihomo 内核"
 
@@ -462,12 +563,12 @@ class ClashService(QtCore.QObject):
         """API 不可用时的降级态：认进程，能控的只有系统代理。"""
         names = self._procs()
         for who, exe, _dirs, _files, _ports in CLIENTS:
-            if exe in names or exe.split(".")[0] in {n.split(".")[0] for n in names}:
+            if _proc_match(exe, names):
                 return {"ok": True, "error": "", "running": True, "client": who, "caps": _caps(False),
                         "mode": "", "tun": False, "up": 0, "down": 0, "conns": 0,
                         "group": "", "node": "", "nodes": [], "delay": None,
                         "sysproxy": sysproxy, "transport": "proc"}
-        if any(n in names for n in V2RAYN_EXES):
+        if any(_proc_match(n, names) for n in V2RAYN_EXES):
             return {"ok": True, "error": "", "running": True, "client": "v2rayN", "caps": _caps(False),
                     "mode": "", "tun": False, "up": 0, "down": 0, "conns": 0,
                     "group": "", "node": "", "nodes": [], "delay": None,

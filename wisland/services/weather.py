@@ -85,11 +85,21 @@ def parse_open_meteo(j: dict) -> dict:
     return out
 NO_KEY_MSG = "未设置 OpenWeather API Key（config.json → weather.api_key）"
 
-FLUENT_FONT = "Segoe Fluent Icons"
-SYMBOL_FONT = "Segoe UI Symbol"
-G_SUN = "\uE706"     # Brightness
-G_MOON = "\uE708"    # QuietHours（月牙）
-G_CLOUD = "\uE753"   # Cloud
+from wisland.core.platform import IS_MAC
+
+if IS_MAC:
+    from wisland.ui.theme import ICON_FAMILIES, MATERIAL_FAMILY, icon_glyph
+    FLUENT_FONT = MATERIAL_FAMILY
+    SYMBOL_FONT = MATERIAL_FAMILY
+    G_SUN = icon_glyph("sunny")
+    G_MOON = icon_glyph("clear_night")
+    G_CLOUD = icon_glyph("cloud")
+else:
+    FLUENT_FONT = "Segoe Fluent Icons"
+    SYMBOL_FONT = "Segoe UI Symbol"
+    G_SUN = "\uE706"     # Brightness
+    G_MOON = "\uE708"    # QuietHours（月牙）
+    G_CLOUD = "\uE753"   # Cloud
 
 
 def fluent_icon(owm_code: str) -> str:
@@ -114,6 +124,23 @@ _SYMBOL = {
     "13": ("\u2744", SYMBOL_FONT),         # ❄
     "50": ("\U0001F32B", SYMBOL_FONT),     # 🌫 雾/霾
 }
+
+
+if IS_MAC:
+    _SYMBOL = {
+        "01d": (icon_glyph("sunny"), MATERIAL_FAMILY),
+        "01n": (icon_glyph("clear_night"), MATERIAL_FAMILY),
+        "02d": (icon_glyph("partly_cloudy_day"), MATERIAL_FAMILY),
+        "02n": (icon_glyph("partly_cloudy_night"), MATERIAL_FAMILY),
+        "03": (icon_glyph("cloud"), MATERIAL_FAMILY),
+        "04": (icon_glyph("cloud"), MATERIAL_FAMILY),
+        "09": (icon_glyph("rainy"), MATERIAL_FAMILY),
+        "10d": (icon_glyph("rainy"), MATERIAL_FAMILY),
+        "10n": (icon_glyph("rainy"), MATERIAL_FAMILY),
+        "11": (icon_glyph("thunderstorm"), MATERIAL_FAMILY),
+        "13": (icon_glyph("weather_snowy"), MATERIAL_FAMILY),
+        "50": (icon_glyph("foggy"), MATERIAL_FAMILY),
+    }
 
 
 def weather_glyph(owm_code: str) -> tuple[str, str]:

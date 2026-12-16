@@ -11,6 +11,7 @@ from PySide6 import QtCore, QtGui, QtWidgets
 
 from ...core.bg import run_bg
 from ...core.config import cfg
+from ...core.platform import IS_MAC, mouse_down, open_path, open_settings, reveal_path
 from ..anim import clamp
 from ..theme import G, W, icon_font, theme, ui_css, ui_font
 from ..widgets import (Card, Hoverable, IconButton, Label, PillButton, ScrollArea, Segmented, Slider, Sparkline,
@@ -30,14 +31,12 @@ def short_node(name: str) -> str:
 
 def _close_on_outside_click(m: QtWidgets.QMenu):
     """灵动岛不抢焦点，Qt 的"点外面关闭菜单"不会触发；这里轮询鼠标键，点到菜单外就关闭。"""
-    import ctypes
-    u32 = ctypes.WinDLL("user32")
     st = {"armed": False}
     t = QtCore.QTimer(m)
     t.setInterval(25)
 
     def down() -> bool:
-        return any(u32.GetAsyncKeyState(k) & 0x8000 for k in (0x01, 0x02, 0x04))
+        return mouse_down((1, 2, 4))
 
     def tick():
         if not m.isVisible():
@@ -498,9 +497,12 @@ class ControlsPage(Page):
         folder = str(task.get("folder") or (os.path.dirname(path) if path else ""))
         try:
             if path and os.path.exists(path):
-                subprocess.Popen(["explorer", "/select,", os.path.normpath(path)])
+                if IS_MAC:
+                    reveal_path(path)
+                else:
+                    subprocess.Popen(["explorer", "/select,", os.path.normpath(path)])
             elif folder and os.path.isdir(folder):
-                os.startfile(folder)  # noqa: S606
+                open_path(folder)
         except Exception:  # noqa: BLE001
             pass
 
@@ -516,15 +518,20 @@ class ControlsPage(Page):
             folder = str(os.path.join(os.path.expanduser("~"), "Downloads"))
         try:
             if os.path.isdir(folder):
-                os.startfile(folder)  # noqa: S606
+                open_path(folder)
         except Exception:  # noqa: BLE001
             pass
 
     def _toggle(self, kind: str):
         """可用就切换开关；检测不到（台式机没蓝牙 / 驱动不支持）时打开对应的系统设置页。"""
-        import os
         if not self._radio.get(f"{kind}_available", False):
-            os.startfile("ms-settings:" + ("bluetooth" if kind == "bt" else "network-wifi"))  # noqa: S606
+            if IS_MAC:
+                open_settings("bluetooth" if kind == "bt" else "wifi")
+            else:
+                try:
+                    os.startfile("ms-settings:" + ("bluetooth" if kind == "bt" else "network-wifi"))  # noqa: S606
+                except Exception:  # noqa: BLE001
+                    pass
             if self.island:
                 self.island.collapse()
             return

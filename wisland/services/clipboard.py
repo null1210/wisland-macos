@@ -12,12 +12,12 @@ import hashlib
 import json
 import os
 import time
-from ctypes import wintypes
 
 from PySide6 import QtCore, QtGui
 
 from wisland.core.bg import run_bg, ui
 from wisland.core.config import DATA_DIR, cfg
+from wisland.core.platform import IS_MAC, IS_WIN
 
 CLIPS_DIR = DATA_DIR / "clips"
 STORE_PATH = DATA_DIR / "clipboard.json"
@@ -26,54 +26,66 @@ THUMB_W, THUMB_H = 560, 460      # 卡片接近正方形，2 倍屏下也清晰
 DEBOUNCE_MS = 120
 IGNORE_WINDOW_S = 0.8
 
-# ---------------- SendInput Ctrl+V ----------------
-_user32 = ctypes.WinDLL("user32", use_last_error=True)
-INPUT_KEYBOARD = 1
-KEYEVENTF_KEYUP = 0x0002
-VK_CONTROL, VK_V, VK_SHIFT, VK_MENU, VK_LWIN, VK_RWIN = 0x11, 0x56, 0x10, 0x12, 0x5B, 0x5C
-ULONG_PTR = ctypes.c_size_t
+if IS_WIN:
+    from ctypes import wintypes
+    # ---------------- SendInput Ctrl+V ----------------
+    _user32 = ctypes.WinDLL("user32", use_last_error=True)
+    INPUT_KEYBOARD = 1
+    KEYEVENTF_KEYUP = 0x0002
+    VK_CONTROL, VK_V, VK_SHIFT, VK_MENU, VK_LWIN, VK_RWIN = 0x11, 0x56, 0x10, 0x12, 0x5B, 0x5C
+    ULONG_PTR = ctypes.c_size_t
 
+    class _KEYBDINPUT(ctypes.Structure):
+        _fields_ = [("wVk", wintypes.WORD), ("wScan", wintypes.WORD), ("dwFlags", wintypes.DWORD),
+                    ("time", wintypes.DWORD), ("dwExtraInfo", ULONG_PTR)]
 
-class _KEYBDINPUT(ctypes.Structure):
-    _fields_ = [("wVk", wintypes.WORD), ("wScan", wintypes.WORD), ("dwFlags", wintypes.DWORD),
-                ("time", wintypes.DWORD), ("dwExtraInfo", ULONG_PTR)]
+    class _MOUSEINPUT(ctypes.Structure):
+        _fields_ = [("dx", wintypes.LONG), ("dy", wintypes.LONG), ("mouseData", wintypes.DWORD),
+                    ("dwFlags", wintypes.DWORD), ("time", wintypes.DWORD), ("dwExtraInfo", ULONG_PTR)]
 
+    class _INPUTUNION(ctypes.Union):
+        _fields_ = [("ki", _KEYBDINPUT), ("mi", _MOUSEINPUT)]
 
-class _MOUSEINPUT(ctypes.Structure):
-    _fields_ = [("dx", wintypes.LONG), ("dy", wintypes.LONG), ("mouseData", wintypes.DWORD),
-                ("dwFlags", wintypes.DWORD), ("time", wintypes.DWORD), ("dwExtraInfo", ULONG_PTR)]
+    class _INPUT(ctypes.Structure):
+        _fields_ = [("type", wintypes.DWORD), ("u", _INPUTUNION)]
 
+    _user32.SendInput.argtypes = [wintypes.UINT, ctypes.POINTER(_INPUT), ctypes.c_int]
+    _user32.SendInput.restype = wintypes.UINT
+    _user32.GetAsyncKeyState.argtypes = [ctypes.c_int]
+    _user32.GetAsyncKeyState.restype = ctypes.c_short
 
-class _INPUTUNION(ctypes.Union):
-    _fields_ = [("ki", _KEYBDINPUT), ("mi", _MOUSEINPUT)]
+    def _key(vk: int, up: bool) -> _INPUT:
+        i = _INPUT()
+        i.type = INPUT_KEYBOARD
+        i.u.ki = _KEYBDINPUT(vk, 0, KEYEVENTF_KEYUP if up else 0, 0, 0)
+        return i
 
-
-class _INPUT(ctypes.Structure):
-    _fields_ = [("type", wintypes.DWORD), ("u", _INPUTUNION)]
-
-
-_user32.SendInput.argtypes = [wintypes.UINT, ctypes.POINTER(_INPUT), ctypes.c_int]
-_user32.SendInput.restype = wintypes.UINT
-_user32.GetAsyncKeyState.argtypes = [ctypes.c_int]
-_user32.GetAsyncKeyState.restype = ctypes.c_short
-
-
-def _key(vk: int, up: bool) -> _INPUT:
-    i = _INPUT()
-    i.type = INPUT_KEYBOARD
-    i.u.ki = _KEYBDINPUT(vk, 0, KEYEVENTF_KEYUP if up else 0, 0, 0)
-    return i
-
-
-def send_ctrl_v():
-    seq = []
-    # 先松开用户可能还按着的修饰键（如热键 Ctrl+Alt+V 触发时），避免变成 Ctrl+Alt+V / Shift+Ctrl+V
-    for vk in (VK_SHIFT, VK_MENU, VK_LWIN, VK_RWIN):
-        if _user32.GetAsyncKeyState(vk) & 0x8000:
-            seq.append(_key(vk, True))
-    seq += [_key(VK_CONTROL, False), _key(VK_V, False), _key(VK_V, True), _key(VK_CONTROL, True)]
-    arr = (_INPUT * len(seq))(*seq)
-    _user32.SendInput(len(seq), arr, ctypes.sizeof(_INPUT))
+    def send_ctrl_v():
+        seq = []
+        # 先松开用户可能还按着的修饰键（如热键 Ctrl+Alt+V 触发时），避免变成 Ctrl+Alt+V / Shift+Ctrl+V
+        for vk in (VK_SHIFT, VK_MENU, VK_LWIN, VK_RWIN):
+            if _user32.GetAsyncKeyState(vk) & 0x8000:
+                seq.append(_key(vk, True))
+        seq += [_key(VK_CONTROL, False), _key(VK_V, False), _key(VK_V, True), _key(VK_CONTROL, True)]
+        arr = (_INPUT * len(seq))(*seq)
+        _user32.SendInput(len(seq), arr, ctypes.sizeof(_INPUT))
+else:
+    def send_ctrl_v():
+        """macOS 模拟 ⌘V 粘贴（需要辅助功能权限）。"""
+        if not IS_MAC:
+            return
+        try:
+            import Quartz
+            src = Quartz.CGEventSourceCreate(Quartz.kCGEventSourceStateHIDSystemState)
+            # 先松开可能仍按着的修饰键
+            for k in (Quartz.kCGEventFlagMaskControl, Quartz.kCGEventFlagMaskAlternate, Quartz.kCGEventFlagMaskCommand):
+                pass
+            for down in (True, False):
+                ev = Quartz.CGEventCreateKeyboardEvent(src, 9, down)   # keycode 9 = V
+                Quartz.CGEventSetFlags(ev, Quartz.kCGEventFlagMaskCommand)
+                Quartz.CGEventPost(Quartz.kCGHIDEventTap, ev)
+        except Exception:  # noqa: BLE001
+            pass
 
 
 # ---------------- helpers ----------------
@@ -83,6 +95,8 @@ def _excluded(mime: QtCore.QMimeData) -> bool:
         for f in mime.formats():
             fl = f.lower()
             if "excludeclipboardcontentfrommonitorprocessing" in fl or "clipboard viewer ignore" in fl:
+                return True
+            if "org.nspasteboard.concealedtype" in fl or "org.nspasteboard.transienttype" in fl or "org.nspasteboard.autogeneratedtype" in fl:
                 return True
             if "canincludeinclipboardhistory" in fl:
                 data = bytes(mime.data(f))

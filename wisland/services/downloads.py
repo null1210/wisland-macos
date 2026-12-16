@@ -27,21 +27,34 @@ from pathlib import Path
 from PySide6 import QtCore
 
 from wisland.core.config import cfg
+from wisland.core.platform import IS_MAC, IS_WIN
 
 CHROME_EPOCH_OFFSET = 11644473600.0   # 1601-01-01 -> 1970-01-01（秒）
 
-# 浏览器显示名 -> User Data 目录（%VAR% 会展开）
-BROWSER_ROOTS = [
-    ("Edge", r"%LOCALAPPDATA%\Microsoft\Edge\User Data"),
-    ("Chrome", r"%LOCALAPPDATA%\Google\Chrome\User Data"),
-    ("夸克", r"%LOCALAPPDATA%\Quark\User Data"),
-    ("Brave", r"%LOCALAPPDATA%\BraveSoftware\Brave-Browser\User Data"),
-    ("360", r"%LOCALAPPDATA%\360Chrome\Chrome\User Data"),
-    ("360 极速", r"%LOCALAPPDATA%\360ChromeX\Chrome\User Data"),
-    ("QQ浏览器", r"%LOCALAPPDATA%\Tencent\QQBrowser\User Data"),
-    ("Vivaldi", r"%LOCALAPPDATA%\Vivaldi\User Data"),
-    ("Opera", r"%APPDATA%\Opera Software\Opera Stable"),
-]
+# 浏览器显示名 -> User Data 目录（%VAR% / ~ 会展开）
+if IS_MAC:
+    BROWSER_ROOTS = [
+        ("Chrome", "~/Library/Application Support/Google/Chrome"),
+        ("Edge", "~/Library/Application Support/Microsoft Edge"),
+        ("夸克", "~/Library/Application Support/Quark/User Data"),
+        ("Brave", "~/Library/Application Support/BraveSoftware/Brave-Browser"),
+        ("Vivaldi", "~/Library/Application Support/Vivaldi"),
+        ("Opera", "~/Library/Application Support/com.operasoftware.Opera"),
+        ("Arc", "~/Library/Application Support/Arc/User Data"),
+        ("QQ浏览器", "~/Library/Application Support/QQBrowser/User Data"),
+    ]
+else:
+    BROWSER_ROOTS = [
+        ("Edge", r"%LOCALAPPDATA%\Microsoft\Edge\User Data"),
+        ("Chrome", r"%LOCALAPPDATA%\Google\Chrome\User Data"),
+        ("夸克", r"%LOCALAPPDATA%\Quark\User Data"),
+        ("Brave", r"%LOCALAPPDATA%\BraveSoftware\Brave-Browser\User Data"),
+        ("360", r"%LOCALAPPDATA%\360Chrome\Chrome\User Data"),
+        ("360 极速", r"%LOCALAPPDATA%\360ChromeX\Chrome\User Data"),
+        ("QQ浏览器", r"%LOCALAPPDATA%\Tencent\QQBrowser\User Data"),
+        ("Vivaldi", r"%LOCALAPPDATA%\Vivaldi\User Data"),
+        ("Opera", r"%APPDATA%\Opera Software\Opera Stable"),
+    ]
 
 # 长后缀放前面，匹配时统一转小写
 PARTIAL_SUFFIXES = [
@@ -88,18 +101,22 @@ def partial_target(filename: str) -> tuple[str, str] | None:
 
 
 def _windows_downloads_dir() -> str:
-    """Windows「下载」已知文件夹（用户可能把下载目录挪到别的盘）。"""
-    try:
-        import winreg
-        with winreg.OpenKey(
-                winreg.HKEY_CURRENT_USER,
-                r"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders") as key:
-            val, _ = winreg.QueryValueEx(key, "{374DE290-123F-4565-9164-39C4925E467B}")
-        val = _expand(val)
-        if os.path.isdir(val):
-            return val
-    except Exception:  # noqa: BLE001
-        pass
+    """Windows「下载」已知文件夹（用户可能把下载目录挪到别的盘）；macOS 直接用 ~/Downloads。"""
+    if IS_MAC:
+        p = Path.home() / "Downloads"
+        return str(p) if p.is_dir() else ""
+    if IS_WIN:
+        try:
+            import winreg
+            with winreg.OpenKey(
+                    winreg.HKEY_CURRENT_USER,
+                    r"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders") as key:
+                val, _ = winreg.QueryValueEx(key, "{374DE290-123F-4565-9164-39C4925E467B}")
+            val = _expand(val)
+            if os.path.isdir(val):
+                return val
+        except Exception:  # noqa: BLE001
+            pass
     p = Path.home() / "Downloads"
     return str(p) if p.is_dir() else ""
 

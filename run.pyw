@@ -34,7 +34,8 @@ def _relaunch_windowless():
     os._exit(0)
 
 
-_relaunch_windowless()
+if sys.platform == "win32":
+    _relaunch_windowless()
 sys.path.insert(0, ROOT)
 os.chdir(ROOT)
 
@@ -109,6 +110,9 @@ except SystemExit:
     raise
 except ImportError as e:
     traceback.print_exc()
+    if sys.platform == "darwin":
+        print(f"缺少依赖：{e}\n当前 Python：{sys.executable}\n请先运行项目目录里的 setup_macos.sh", flush=True)
+        sys.exit(1)
     import ctypes
     recovery = ("请重新运行 Wisland 安装程序以修复运行环境。" if os.path.isfile(os.path.join(ROOT, "runtime", "pythonw.exe"))
                 else "请双击项目文件夹里的 setup.bat 安装依赖，再双击 wisland.vbs 启动。")

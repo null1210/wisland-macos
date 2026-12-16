@@ -1,0 +1,20 @@
+# wisland macOS dependencies
+PySide6-Essentials>=6.8
+psutil
+httpx
+pyyaml
+pyobjc-framework-Cocoa>=10.0
+pyobjc-framework-Quartz>=10.0
+pyobjc-framework-ApplicationServices>=10.0
+pyobjc-framework-AVFoundation>=10.0
+pyobjc-framework-CoreAudio>=10.0
+# live Japanese subtitles (speech recognition)
+numpy>=1.26,<3
+SoundCard>=0.4,<1
+soxr>=0.3,<1
+sherpa-onnx>=1.12,<2
+huggingface-hub>=0.24,<2
+# word lookup / wordbook / Anki
+fugashi>=1.3,<2
+unidic-lite>=1.0.8,<2
+genanki>=0.13,<1

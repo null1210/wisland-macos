@@ -22,7 +22,15 @@ import time
 
 import psutil
 
-ELOG = os.path.expandvars(r"%LOCALAPPDATA%\NetEase\CloudMusic\cloudmusic.elog")
+from wisland.core.platform import IS_MAC, IS_WIN
+
+ELOG = os.path.expandvars(r"%LOCALAPPDATA%\NetEase\CloudMusic\cloudmusic.elog") if IS_WIN else ""
+if IS_MAC:
+    for _p in ("~/Library/Application Support/net.163.163music/cloudmusic.elog",
+               "~/Library/Application Support/com.netease.163music/cloudmusic.elog"):
+        if os.path.exists(os.path.expanduser(_p)):
+            ELOG = os.path.expanduser(_p)
+            break
 PRELOAD_BYTES = 4 * 1024 * 1024     # 启动时只回看日志末尾这么多字节
 MAX_CARRY = 1024 * 1024
 
@@ -39,12 +47,17 @@ _SEEK = re.compile(r'"setPlayingPosition"\s*,\s*(-?\d+(?:\.\d+)?)')
 _STATE = re.compile(r'"native[^"]*state"\s*,\s*(\d+)')
 _EXIT = re.compile(r"Process\s+(\d+)\s+exited")
 
-_k32 = ctypes.WinDLL("kernel32")
-_k32.GetTickCount64.restype = ctypes.c_ulonglong
+if IS_WIN:
+    _k32 = ctypes.WinDLL("kernel32")
+    _k32.GetTickCount64.restype = ctypes.c_ulonglong
+else:
+    _k32 = None
 
 
 def _event_mono(tick_ms: int) -> float:
     """日志头里的时间戳是开机以来的毫秒数（GetTickCount），换算成 time.monotonic()。"""
+    if _k32 is None:
+        return time.monotonic()
     return time.monotonic() - max(0.0, (_k32.GetTickCount64() - tick_ms) / 1000.0)
 
 

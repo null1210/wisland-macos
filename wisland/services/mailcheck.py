@@ -42,7 +42,8 @@ def thunderbird_accounts() -> list[dict]:
 
 def thunderbird_running() -> bool:
     for p in psutil.process_iter(["name"]):
-        if (p.info["name"] or "").lower() == "thunderbird.exe":
+        n = (p.info["name"] or "").lower()
+        if n == "thunderbird.exe" or n.startswith("thunderbird"):
             return True
     return False
 

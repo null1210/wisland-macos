@@ -292,8 +292,10 @@ class StashPage(Page):
             self._error("原文件或文件夹当前不可用，卡片仍已保留")
             return
         try:
-            os.startfile(item["path"])             # 文件用关联程序，文件夹用资源管理器
-        except OSError as exc:
+            from ...core.platform import open_path
+            if not open_path(item["path"]):
+                self._error("无法打开该文件")
+        except Exception as exc:  # noqa: BLE001
             self._error(f"无法打开：{exc}")
 
     def _copy(self, _item_id: int, text: str):
